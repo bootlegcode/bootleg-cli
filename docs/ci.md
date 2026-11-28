@@ -52,7 +52,23 @@ pinned `bootleg-core` revision. Once all builds pass, it publishes one GitHub
 Release with generated notes, binaries, and matching `.sha256` files for Linux
 x86-64 (GNU and musl), macOS (Intel and Apple Silicon), and Windows x86-64.
 A version like `0.2.0-rc.1` is published as a prerelease. Full registration
-is not a release gate. Nothing is published to Homebrew or crates.io.
+is not a release gate. Nothing is published to crates.io.
+
+### Update Homebrew
+
+After the GitHub Release is published, run this from the CLI repository to
+request a formula update immediately:
+
+```sh
+just update-homebrew
+```
+
+This requires an authenticated `gh` session with write access to
+[`bootlegcode/homebrew-tools`](https://github.com/bootlegcode/homebrew-tools).
+The tap workflow reads the latest stable release and opens or updates a PR
+with the new binary URLs and SHA-256 checksums. Merge the PR to make the
+version available via Homebrew. If you skip the command, the same workflow
+runs daily. The tap must allow GitHub Actions to create pull requests.
 
 ## Full registration
 

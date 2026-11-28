@@ -2,9 +2,29 @@
 
 Configure a local project and discover its running smuggler agents. Presence means control-plane connectivity, not application readiness. File synchronization is not implemented yet. [`bootleg diff`](docs/diff-preview.md) provides a bounded, read-only metadata preview against explicitly selected agents' reported build commits—not verified container filesystem contents.
 
+## Install with Homebrew
+
+On Apple Silicon, Intel macOS, or x86-64 Linux, install from the [Bootleg Homebrew tap](https://github.com/bootlegcode/homebrew-tools):
+
+```sh
+brew install bootlegcode/tools/bootleg
+bootleg --version
+```
+
+Homebrew also installs `fzf` for interactive selection. If Homebrew asks you to trust the formula, run `brew trust --formula bootlegcode/tools/bootleg` and retry the install.
+
+To upgrade:
+
+```sh
+brew update
+brew upgrade bootlegcode/tools/bootleg
+```
+
+Without Homebrew, download a binary from [GitHub Releases](https://github.com/bootlegcode/bootleg-cli/releases/latest) and install [`fzf`](https://github.com/junegunn/fzf) on your PATH for interactive selection.
+
 ## Configure a project
 
-Install [`fzf`](https://github.com/junegunn/fzf) on your PATH for interactive selection. If your repository doesn't already have an API origin in `.bootleg.json`, supply your server's HTTPS origin:
+If your repository doesn't already have an API origin in `.bootleg.json`, supply your server's HTTPS origin:
 
 ```sh
 BOOTLEG_API_URL=https://bootleg.example.com bootleg config
