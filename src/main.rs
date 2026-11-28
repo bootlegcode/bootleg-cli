@@ -32,6 +32,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
     about = "Discover and manage your Bootleg containers."
 )]
 struct Cli {
+    /// Override the saved API origin or the default (https://api.bootlegcode.com).
     #[arg(long, global = true, env = "BOOTLEG_API_URL")]
     api_url: Option<String>,
     #[arg(long, global = true, env = "BOOTLEG_ALLOW_HTTP")]

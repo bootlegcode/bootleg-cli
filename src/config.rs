@@ -3,6 +3,8 @@ use bootleg_core::{OrgId, ProjectId};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
+const DEFAULT_API_ORIGIN: &str = "https://api.bootlegcode.com";
+
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RepositoryConfig {
@@ -42,9 +44,9 @@ pub fn resolve_origin(
     development: bool,
 ) -> Result<ApiOrigin, PolicyError> {
     ApiOrigin::parse(
-        flag_or_env.or(repo.api_url.as_deref()).ok_or(PolicyError(
-            "set --api-url, BOOTLEG_API_URL, or repository api_url",
-        ))?,
+        flag_or_env
+            .or(repo.api_url.as_deref())
+            .unwrap_or(DEFAULT_API_ORIGIN),
         development,
     )
 }

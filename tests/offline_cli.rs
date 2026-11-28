@@ -252,25 +252,48 @@ fn rotation_requires_confirmation_before_network_and_credentials() {
     assert!(!t.path().join("secret").exists());
 }
 #[test]
-fn explicit_flag_overrides_environment_and_invalid_notice_is_rejected() {
+fn api_origin_precedence_for_offline_init() {
+    for (repo, env, flag, expected) in [
+        (false, false, false, "https://api.bootlegcode.com/"),
+        (true, false, false, "https://repo.invalid/"),
+        (true, true, false, "https://env.invalid/"),
+        (true, true, true, "https://flag.invalid/"),
+    ] {
+        let t = tempfile::tempdir().unwrap();
+        if repo {
+            std::fs::write(
+                t.path().join(".bootleg.json"),
+                r#"{"api_url":"https://repo.invalid"}"#,
+            )
+            .unwrap();
+        }
+        let mut command = cli(t.path());
+        if env {
+            command.env("BOOTLEG_API_URL", "https://env.invalid");
+        }
+        if flag {
+            command.args(["--api-url", "https://flag.invalid"]);
+        }
+        let result = command
+            .args([
+                "--json",
+                "init",
+                "--project-id",
+                "project_6m8x91b0349vbrq30fxn997q5s",
+            ])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()["api_url"],
+            expected
+        );
+    }
+}
+
+#[test]
+fn invalid_notice_is_rejected() {
     let t = tempfile::tempdir().unwrap();
-    let result = cli(t.path())
-        .env("BOOTLEG_API_URL", "https://env.invalid")
-        .args([
-            "--api-url",
-            "https://flag.invalid",
-            "--json",
-            "init",
-            "--project-id",
-            "project_6m8x91b0349vbrq30fxn997q5s",
-        ])
-        .output()
-        .unwrap();
-    assert!(result.status.success());
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()["api_url"],
-        "https://flag.invalid/"
-    );
     let invalid = cli(t.path())
         .args(["--notices", "invalid", "orgs", "list"])
         .output()

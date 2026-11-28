@@ -24,13 +24,15 @@ Without Homebrew, download a binary from [GitHub Releases](https://github.com/bo
 
 ## Configure a project
 
-If your repository doesn't already have an API origin in `.bootleg.json`, supply your server's HTTPS origin:
+Run `bootleg config` to set up your project. With no saved API origin or override, it connects to `https://api.bootlegcode.com`.
+
+To configure a project on another server, pass its HTTPS origin:
 
 ```sh
+bootleg --api-url https://bootleg.example.com config
+# Or set it in the environment:
 BOOTLEG_API_URL=https://bootleg.example.com bootleg config
 ```
-
-Once the origin is saved, you can run `bootleg config` without the environment variable.
 
 `bootleg config`:
 
@@ -93,7 +95,7 @@ Mutations never automatically retry. On an uncertain result reconcile server sta
 
 ## Configuration and security
 
-API URL precedence is `--api-url` > `BOOTLEG_API_URL` > repository `api_url`. There is no built-in hosted default. To test against a local server:
+API URL precedence is `--api-url` > `BOOTLEG_API_URL` > repository `api_url` > `https://api.bootlegcode.com`. To test against a local server:
 
 ```sh
 BOOTLEG_API_URL=http://localhost:3000 bootleg --allow-http config
