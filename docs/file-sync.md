@@ -1,6 +1,6 @@
 # Experimental development file sync
 
-Use a single web replica and a development project with end-to-end encryption disabled. The relay sees the file contents in transit; use HTTPS and do not include secrets. Smuggler must opt in and configure a supported writable root. Presence alone does not advertise that capability.
+Use a single web replica and a development project with end-to-end encryption disabled. The relay sees the file contents in transit; use HTTPS and do not include secrets. Smuggler must opt in, and its working directory (or `BOOTLEG_SYNC_ROOT` override) must be a supported writable root. Presence alone does not advertise that capability.
 
 ```sh
 bootleg --json instances list
