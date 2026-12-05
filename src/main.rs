@@ -950,6 +950,36 @@ fn run_diff(cli: &Cli, requested: &[bootleg_core::ContainerId]) -> u8 {
     }
 }
 
+fn main() {
+    let args: Vec<_> = std::env::args_os().collect();
+    let cli = if args.len() == 1 {
+        Cli::parse_from(args.into_iter().chain([std::ffi::OsString::from("--help")]))
+    } else {
+        Cli::parse_from(args)
+    };
+    style::configure(cli.no_color);
+    if let Command::Diff { container_id } = &cli.command {
+        std::process::exit(run_diff(&cli, container_id).into());
+    }
+    let result = if matches!(cli.command, Command::Sync { .. }) {
+        match run_sync(&cli) {
+            Ok(code) => std::process::exit(code.into()),
+            Err(e) => Err(e),
+        }
+    } else {
+        run(&cli)
+    };
+    if let Err(e) = result {
+        if cli.json {
+            let value = e.downcast_ref::<Failure>().map(Failure::json).unwrap_or_else(|| serde_json::json!({"error":{"code":"cli_error","message":terminal_text(&e.to_string()),"level":"error"}}));
+            println!("{}", value);
+        } else {
+            style::message("Error", &e.to_string(), Tone::Error);
+        }
+        std::process::exit(1);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1022,35 +1052,5 @@ mod tests {
             auto_select_org(&origin, &mut config, &path, || panic!("already selected")).unwrap(),
             expected
         );
-    }
-}
-
-fn main() {
-    let args: Vec<_> = std::env::args_os().collect();
-    let cli = if args.len() == 1 {
-        Cli::parse_from(args.into_iter().chain([std::ffi::OsString::from("--help")]))
-    } else {
-        Cli::parse_from(args)
-    };
-    style::configure(cli.no_color);
-    if let Command::Diff { container_id } = &cli.command {
-        std::process::exit(run_diff(&cli, container_id).into());
-    }
-    let result = if matches!(cli.command, Command::Sync { .. }) {
-        match run_sync(&cli) {
-            Ok(code) => std::process::exit(code.into()),
-            Err(e) => Err(e),
-        }
-    } else {
-        run(&cli)
-    };
-    if let Err(e) = result {
-        if cli.json {
-            let value = e.downcast_ref::<Failure>().map(Failure::json).unwrap_or_else(|| serde_json::json!({"error":{"code":"cli_error","message":terminal_text(&e.to_string()),"level":"error"}}));
-            println!("{}", value);
-        } else {
-            style::message("Error", &e.to_string(), Tone::Error);
-        }
-        std::process::exit(1);
     }
 }
