@@ -27,16 +27,7 @@ jobs:
       - name: Read exact sibling revisions
         id: pins
         working-directory: bootleg-cli
-        run: |
-          python3 - <<'PY'
-          import json, os, pathlib, re
-          pins = json.loads(pathlib.Path('scripts/acceptance-revisions.json').read_text())
-          assert set(pins) == {'bootleg-core', 'bootleg-web', 'bootleg-smuggler'}
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              for name, sha in pins.items():
-                  assert re.fullmatch('[0-9a-f]{40}', sha)
-                  print(f'{name}={sha}', file=output)
-          PY
+        run: python3 scripts/check-acceptance-pins.py >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bootlegcode/bootleg-core

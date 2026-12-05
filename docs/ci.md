@@ -5,6 +5,22 @@ and Python harness unit tests. The build needs the `bootleg-core` revision in
 [`scripts/acceptance-revisions.json`](../scripts/acceptance-revisions.json).
 Update pins alongside compatibility changes; the acceptance harness checks them.
 
+## Local pre-commit checks
+
+With [prek](https://prek.j178.dev/), Python 3, and the pinned sibling
+`../bootleg-core` checkout, run this once per clone:
+
+```sh
+rustup toolchain install 1.99.1 --profile minimal --component rustfmt,clippy
+prek install
+prek run --all-files
+```
+
+The hook uses the same revision-pin validation, `cargo fmt --check`, and
+`cargo clippy --locked --all-targets -- -D warnings` as GitHub Actions. Clippy
+checks test targets without running them. Release-tag validation, platform
+builds, and tests are not part of the hook.
+
 ## Build performance
 
 Rust jobs cache crates.io archives and the registry index, keyed by runner and

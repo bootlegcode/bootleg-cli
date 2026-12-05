@@ -124,11 +124,13 @@ These commands compile and test the **CLI executable itself**, not your applicat
 ```sh
 cargo build --locked
 cargo test --locked
-cargo clippy --all-targets -- -D warnings
+cargo clippy --locked --all-targets -- -D warnings
 cargo fmt --check
 # Optional real fzf adapter test (fzf must be installed):
 cargo test --lib fuzzy::tests::real_fzf -- --ignored
 ```
+
+To run the same formatting and lint checks before each commit, [install the prek hook](docs/ci.md#local-pre-commit-checks).
 
 Selection policies and config completion are directly tested without API mocks. Tests also run real Git, filesystem operations and offline CLI commands. `fzf` is a subprocess adapter; server labels are data, not shell commands. Domain/application policy lives separately from Clap, HTTP and interactive adapters.
 

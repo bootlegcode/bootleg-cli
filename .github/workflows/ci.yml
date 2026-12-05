@@ -25,11 +25,11 @@ jobs:
           path: bootleg-cli
           persist-credentials: false
       - id: pins
-        run: echo "core=$(jq -er '."bootleg-core"' scripts/acceptance-revisions.json)" >> "$GITHUB_OUTPUT"
+        run: python3 scripts/check-acceptance-pins.py >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bootlegcode/bootleg-core
-          ref: ${{ steps.pins.outputs.core }}
+          ref: ${{ steps.pins.outputs.bootleg-core }}
           path: bootleg-core
           persist-credentials: false
       - run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt,clippy && rustup default 1.99.1
@@ -43,7 +43,6 @@ jobs:
             echo "Expected tag v$version for this commit; got $RELEASE_TAG" >&2
             exit 1
           fi
-      - run: cargo fmt --check
       - name: Cache crates.io downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -52,7 +51,8 @@ jobs:
             ~/.cargo/registry/index/index.crates.io-*
           key: cargo-crates-io-v1-${{ runner.os }}-${{ runner.arch }}-cli-${{ hashFiles('bootleg-cli/Cargo.lock') }}
           restore-keys: cargo-crates-io-v1-${{ runner.os }}-${{ runner.arch }}-cli-
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Check Rust formatting and Clippy
+        run: sh scripts/check-rust.sh
       - run: cargo test --locked --all-targets
       - run: python3 scripts/test-ci-registration.py
       - run: python3 scripts/test-acceptance-pty.py
