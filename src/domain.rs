@@ -7,6 +7,8 @@ use std::time::Duration;
 #[error("{0}")]
 pub struct PolicyError(pub &'static str);
 
+pub const HOSTED_API_ORIGIN: &str = "https://api.bootlegcode.com";
+
 #[derive(Clone, Debug)]
 pub struct ApiOrigin(url::Url);
 impl ApiOrigin {
@@ -28,6 +30,37 @@ impl ApiOrigin {
     }
     pub fn as_str(&self) -> &str {
         self.0.as_str()
+    }
+
+    pub fn device_verification_url(
+        &self,
+        value: &str,
+        allow_http: bool,
+    ) -> Result<url::Url, PolicyError> {
+        let uri =
+            url::Url::parse(value).map_err(|_| PolicyError("invalid device verification URL"))?;
+        if !(uri.scheme() == "https" || allow_http && uri.scheme() == "http")
+            || uri.host_str().is_none()
+            || !uri.username().is_empty()
+            || uri.password().is_some()
+            || uri.query().is_some()
+            || uri.fragment().is_some()
+        {
+            return Err(PolicyError(
+                "unsafe device verification URL: expected HTTPS (or explicitly allowed HTTP), a host, and no credentials, query, or fragment",
+            ));
+        }
+        let api_origin = self.0.origin();
+        let verification_origin = uri.origin();
+        // Only the hosted API may send users to the separate first-party website.
+        let hosted_pair = api_origin.ascii_serialization() == HOSTED_API_ORIGIN
+            && verification_origin.ascii_serialization() == "https://bootlegcode.com";
+        if api_origin != verification_origin && !hosted_pair {
+            return Err(PolicyError(
+                "device verification URL is not on a trusted origin for this API; contact your Bootleg server administrator",
+            ));
+        }
+        Ok(uri)
     }
 }
 
@@ -158,6 +191,55 @@ mod tests {
             ApiOrigin::parse("https://b", false).unwrap().as_str()
         );
     }
+    #[test]
+    fn hosted_device_login_trusts_only_the_exact_https_website() {
+        let api = ApiOrigin::parse(HOSTED_API_ORIGIN, false).unwrap();
+        let approval = "https://bootlegcode.com/devices/authorize/grant";
+        assert_eq!(
+            api.device_verification_url(approval, false)
+                .unwrap()
+                .as_str(),
+            approval
+        );
+        for url in [
+            "https://bootlegcode.com.evil.test/approve",
+            "https://other.bootlegcode.com/approve",
+            "https://bootlegcode.com:8443/approve",
+            "http://bootlegcode.com/approve",
+            "https://user@bootlegcode.com/approve",
+            "https://bootlegcode.com/approve?code=123",
+            "https://bootlegcode.com/approve#code",
+        ] {
+            assert!(api.device_verification_url(url, true).is_err(), "{url}");
+        }
+        let custom = ApiOrigin::parse("https://api.bootlegcode.com:8443", false).unwrap();
+        assert!(custom.device_verification_url(approval, false).is_err());
+    }
+
+    #[test]
+    fn custom_device_login_still_requires_same_origin() {
+        let api = ApiOrigin::parse("https://custom.test", false).unwrap();
+        assert!(
+            api.device_verification_url("https://custom.test/approve", false)
+                .is_ok()
+        );
+        assert!(
+            api.device_verification_url("https://bootlegcode.com/approve", false)
+                .is_err()
+        );
+        let local = ApiOrigin::parse("http://localhost:3000", true).unwrap();
+        assert!(
+            local
+                .device_verification_url("http://localhost:3000/approve", true)
+                .is_ok()
+        );
+        assert!(
+            local
+                .device_verification_url("http://localhost:3000/approve", false)
+                .is_err()
+        );
+    }
+
     #[test]
     fn notice_policy_and_terminal_safety() {
         for json in [false, true] {

@@ -76,7 +76,9 @@ Exit codes are **0** (no changes), **1** (changes), and **2** (failure). No file
 
 ## Browser login
 
-`bootleg login` prints a unique approval URL and matching code, then opens your default browser. Compare the code and explicitly authorize the device on the website. An existing website session is reused; otherwise sign in there. The CLI never asks for your password.
+`bootleg login` prints a unique approval URL and matching code, then opens your default browser. For hosted Bootleg, the CLI talks to `https://api.bootlegcode.com` and you approve the login at `https://bootlegcode.com`. No configuration is needed. Custom deployments must serve approval URLs on the same origin as their API.
+
+Compare the code and explicitly authorize the device on the website. An existing website session is reused; otherwise sign in there. The CLI never asks for your password.
 
 Use `bootleg login --no-browser` on remote terminals, and optionally `--device-name "Work laptop"` to customize the device label. Otherwise a unique OS-based name is generated; you can edit it during approval. Browser-opening failure leaves the printable URL available.
 

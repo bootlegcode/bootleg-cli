@@ -1,9 +1,7 @@
-use crate::domain::{ApiOrigin, PolicyError};
+use crate::domain::{ApiOrigin, HOSTED_API_ORIGIN, PolicyError};
 use bootleg_core::{OrgId, ProjectId};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
-
-const DEFAULT_API_ORIGIN: &str = "https://api.bootlegcode.com";
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,7 +44,7 @@ pub fn resolve_origin(
     ApiOrigin::parse(
         flag_or_env
             .or(repo.api_url.as_deref())
-            .unwrap_or(DEFAULT_API_ORIGIN),
+            .unwrap_or(HOSTED_API_ORIGIN),
         development,
     )
 }

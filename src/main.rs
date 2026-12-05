@@ -300,34 +300,12 @@ fn login(
         false,
     )?;
     let mut policy = DeviceLogin::new(grant.expires_in, grant.interval)?;
-    // Browser URL may have a path but never credentials, query, fragment, or plaintext without opt-in.
-    let uri =
-        url::Url::parse(&grant.verification_uri).map_err(|_| "invalid device verification URL")?;
-    if !(uri.scheme() == "https" || allow_http && uri.scheme() == "http")
-        || uri.host_str().is_none()
-        || !uri.username().is_empty()
-        || uri.password().is_some()
-        || uri.query().is_some()
-        || uri.fragment().is_some()
-    {
-        return Err("unsafe device verification URL: expected HTTPS (or explicitly allowed HTTP), a host, and no credentials, query, or fragment".into());
-    }
-    if uri.origin()
-        != url::Url::parse(origin.as_str())
-            .map_err(|_| "invalid API origin")?
-            .origin()
-    {
-        return Err(format!(
-            "device verification origin {} does not match API origin {}; configure the web server's BOOTLEG_PUBLIC_BASE_URL to match the CLI API origin and restart the server",
-            terminal_text(&uri.origin().ascii_serialization()),
-            terminal_text(origin.as_str()),
-        ).into());
-    }
+    let uri = origin.device_verification_url(&grant.verification_uri, allow_http)?;
     style::message(
         "Login · Approval required",
         &format!(
             "Approve Bootleg CLI at {} using code {}",
-            terminal_text(&grant.verification_uri),
+            terminal_text(uri.as_str()),
             terminal_text(grant.user_code.expose_secret())
         ),
         Tone::Info,
