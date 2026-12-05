@@ -107,6 +107,21 @@ impl ApiClient {
             Duration::from_secs(30),
         )
     }
+    pub fn sync(
+        &self,
+        project: &bootleg_core::ProjectId,
+        container: &bootleg_core::ContainerId,
+        upload: &bootleg_core::sync::Upload<'_>,
+    ) -> Result<bootleg_core::sync::Receipt, Failure> {
+        self.request(
+            Method::POST,
+            &format!("projects/{project}/instances/{container}/sync"),
+            Some(upload),
+            &[],
+            true,
+            Duration::from_secs(45),
+        )
+    }
     pub fn logout(&self) -> Result<(), Failure> {
         self.request::<serde_json::Value, ()>(
             Method::POST,
@@ -128,6 +143,7 @@ impl ApiClient {
         timeout: Duration,
     ) -> Result<T, Failure> {
         let mutation = method != Method::GET;
+        let file_sync = method == Method::POST && path.ends_with("/sync");
         let request_label = format!("{method} {}api/v1/{path}", self.origin.as_str());
         let mut req = self
             .client
@@ -136,8 +152,10 @@ impl ApiClient {
             .header("Bootleg-Client-Version", env!("CARGO_PKG_VERSION"))
             .header("Bootleg-Protocol-Version", "1")
             .header("Accept", "application/json")
-            .timeout(timeout)
-            .query(query);
+            .timeout(timeout);
+        if !query.is_empty() {
+            req = req.query(query);
+        }
         if authenticated {
             req = req.bearer_auth(
                 self.token
@@ -149,7 +167,12 @@ impl ApiClient {
         if let Some(body) = body {
             let bytes =
                 serde_json::to_vec(body).map_err(|_| Failure::Local("cannot encode request"))?;
-            if bytes.len() > 16384 {
+            let limit = if file_sync {
+                bootleg_core::sync::MAX_UPLOAD_BYTES
+            } else {
+                16384
+            };
+            if bytes.len() > limit {
                 return Err(Failure::Local("request exceeds protocol limit"));
             }
             req = req.header("Content-Type", "application/json").body(bytes);
@@ -191,6 +214,11 @@ impl ApiClient {
         if bytes.len() > 4 * 1024 * 1024 {
             return Err(Failure::Local(
                 "API response exceeds client limit; mutation may have completed",
+            ));
+        }
+        if file_sync && !matches!(status.as_u16(), 200 | 400 | 401 | 404 | 409 | 429 | 503) {
+            return Err(Failure::Local(
+                "unexpected sync HTTP status; inspect the target before retrying",
             ));
         }
         if !status.is_success() {

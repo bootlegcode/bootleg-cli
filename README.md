@@ -1,6 +1,6 @@
 # Bootleg CLI
 
-Configure a local project and discover its running smuggler agents. Presence means control-plane connectivity, not application readiness. File synchronization is not implemented yet. [`bootleg diff`](docs/diff-preview.md) provides a bounded, read-only metadata preview against explicitly selected agents' reported build commits—not verified container filesystem contents.
+Configure a local project and discover its running smuggler agents. Presence means control-plane connectivity, not application readiness. [`bootleg sync`](docs/file-sync.md) submits a small, explicit UTF-8 change set to one opted-in development container. [`bootleg diff`](docs/diff-preview.md) provides a bounded, read-only metadata preview against explicitly selected agents' reported build commits—not verified container filesystem contents.
 
 ## Install with Homebrew
 
@@ -115,7 +115,7 @@ CI can supply `BOOTLEG_USER_TOKEN` plus mandatory matching `BOOTLEG_USER_TOKEN_O
 
 Human output uses consistent rounded tables/panels on interactive terminals, with cyan informational headings, green success messages, amber warnings, and red errors. Narrow terminals use stacked list records. Redirected output and `TERM=dumb` omit table borders; IDs and URLs are wrapped rather than truncated. Human-output color is enabled by default, including redirected output; use the global `--no-color` flag to disable it. Errors and notices remain on stderr. Clap help/argument validation retain their native formatting, and the interactive picker remains managed by `fzf`.
 
-`--json` emits structured output without styling; watch emits newline-delimited snapshots. Watch refreshes sequentially every three seconds after each completed refresh and emits a stale marker then exits on failure. Announcements use stderr only and are controlled by `--notices=auto|always|never` / `BOOTLEG_NOTICES`. Auto displays them only on interactive stderr outside JSON mode. Errors are never suppressed. Bootstrap is best effort (two seconds), once per ordinary network invocation; offline commands and the isolated `diff` path do not bootstrap.
+`--json` emits structured output without styling; watch emits newline-delimited snapshots. Watch refreshes sequentially every three seconds after each completed refresh and emits a stale marker then exits on failure. Announcements use stderr only and are controlled by `--notices=auto|always|never` / `BOOTLEG_NOTICES`. Auto displays them only on interactive stderr outside JSON mode. Errors are never suppressed. Bootstrap is best effort (two seconds), once per ordinary network invocation; offline commands and the isolated `diff` and `sync` paths do not bootstrap.
 
 ## CLI development and tests
 

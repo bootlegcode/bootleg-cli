@@ -17,7 +17,7 @@ use bootleg_core::{DisplayName, OrgId, ProjectId, SecretString, api::*};
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 use std::{
-    io::{IsTerminal, Write},
+    io::{IsTerminal, Read, Write},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -86,6 +86,19 @@ enum Command {
     Instances {
         #[command(subcommand)]
         command: InstancesCommand,
+    },
+    /// Submit one UTF-8 change manifest to one development container (experimental).
+    Sync {
+        #[arg(long)]
+        project_id: Option<ProjectId>,
+        #[arg(long)]
+        container_id: bootleg_core::ContainerId,
+        /// Require discovery to match this specific Smuggler session.
+        #[arg(long)]
+        session_id: Option<bootleg_core::SmugglerSessionId>,
+        /// JSON array of put/delete changes, or '-' to read it from stdin.
+        #[arg(long)]
+        changes: PathBuf,
     },
     /// Read-only metadata preview against explicitly selected reported build commits.
     Diff {
@@ -771,6 +784,98 @@ fn run(cli: &Cli) -> Result<()> {
         _ => unreachable!("offline commands handled above"),
     }
 }
+fn run_sync(cli: &Cli) -> Result<u8> {
+    use bootleg_core::sync::{Change, MAX_UPLOAD_BYTES, ReceiptStatus, Upload, valid_changes};
+    let Command::Sync {
+        project_id,
+        container_id,
+        session_id,
+        changes,
+    } = &cli.command
+    else {
+        unreachable!()
+    };
+    let input: Box<dyn Read> = if changes == Path::new("-") {
+        Box::new(std::io::stdin())
+    } else {
+        Box::new(std::fs::File::open(changes).map_err(|_| "cannot open sync manifest")?)
+    };
+    let mut bytes = Vec::new();
+    input
+        .take(MAX_UPLOAD_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "cannot read sync manifest")?;
+    if bytes.len() > MAX_UPLOAD_BYTES {
+        return Err("sync manifest exceeds 12 KiB".into());
+    }
+    let changes: Vec<Change> =
+        serde_json::from_slice(&bytes).map_err(|_| "invalid sync manifest JSON")?;
+    if !valid_changes(&changes) {
+        return Err("invalid sync changes (check paths, SHA-256 digests and change count)".into());
+    }
+    let mut config = RepositoryConfig::load(&cli.config)?;
+    let origin = resolve_origin(cli.api_url.as_deref(), &config, cli.allow_http)?;
+    if let Some(saved) = &config.api_url
+        && ApiOrigin::parse(saved, true)?.as_str() != origin.as_str()
+    {
+        config.project_id = None;
+    }
+    let project = selected_project(project_id.clone(), &config)?;
+    let token = credential(&origin)?.ok_or("not logged in; run bootleg login")?;
+    let api = ApiClient::new(origin, Some(token))?;
+    let path = format!("projects/{project}/instances");
+    let mut query = vec![("limit".into(), "200".into())];
+    let mut seen = std::collections::HashSet::new();
+    let mut target = None;
+    loop {
+        let page: InstancesResponse = api.get(&path, &query)?;
+        for instance in page
+            .items
+            .into_iter()
+            .filter(|i| &i.container_id == container_id)
+        {
+            if instance.project_id != project || target.replace(instance).is_some() {
+                return Err("ambiguous sync target in discovery".into());
+            }
+        }
+        let Some(cursor) = page.next_cursor else {
+            break;
+        };
+        if !seen.insert(cursor.as_str().to_owned()) || seen.len() > 1000 {
+            return Err("invalid or excessive instance pagination".into());
+        }
+        query.truncate(1);
+        query.push(("cursor".into(), cursor.as_str().into()));
+    }
+    let target = target.ok_or("selected container not found in discovery")?;
+    if target.presence != bootleg_core::protocol::PresenceStatus::Connected {
+        return Err("selected container is offline".into());
+    }
+    if session_id
+        .as_ref()
+        .is_some_and(|id| id != &target.smuggler_session_id)
+    {
+        return Err("selected Smuggler session no longer matches discovery".into());
+    }
+    let receipt = api.sync(
+        &project,
+        container_id,
+        &Upload {
+            smuggler_session_id: &target.smuggler_session_id,
+            changes: &changes,
+        },
+    )?;
+    output(&receipt, cli.json)?;
+    if receipt.status == ReceiptStatus::Unknown && !cli.json {
+        style::message(
+            "Sync outcome unknown",
+            "Changes may have taken effect. Inspect and reconcile the target before retrying.",
+            Tone::Warning,
+        );
+    }
+    Ok(u8::from(receipt.status != ReceiptStatus::Applied))
+}
+
 fn diff_report(cli: &Cli, requested: &[bootleg_core::ContainerId]) -> bootleg_cli::preview::Report {
     use bootleg_cli::preview::{Code, Diagnostic, Report};
     let execute = || -> std::result::Result<Report, Code> {
@@ -931,7 +1036,15 @@ fn main() {
     if let Command::Diff { container_id } = &cli.command {
         std::process::exit(run_diff(&cli, container_id).into());
     }
-    if let Err(e) = run(&cli) {
+    let result = if matches!(cli.command, Command::Sync { .. }) {
+        match run_sync(&cli) {
+            Ok(code) => std::process::exit(code.into()),
+            Err(e) => Err(e),
+        }
+    } else {
+        run(&cli)
+    };
+    if let Err(e) = result {
         if cli.json {
             let value = e.downcast_ref::<Failure>().map(Failure::json).unwrap_or_else(|| serde_json::json!({"error":{"code":"cli_error","message":terminal_text(&e.to_string()),"level":"error"}}));
             println!("{}", value);
