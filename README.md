@@ -38,10 +38,12 @@ BOOTLEG_API_URL=https://bootleg.example.com bootleg config
 
 1. Checks your login. If you are not logged in (or your credential expired/revoked), explains what is happening and starts browser-approved login.
 2. Lists the organizations you belong to. Uses the only organization automatically, or opens an **fzf type-ahead fuzzy picker** when there are multiple.
-3. Opens a project picker for the selected organization's active projects. Names include IDs so duplicate names remain distinguishable.
+3. Uses the selected organization's only active project automatically, or opens a project picker if there are multiple. Names include IDs so duplicate names remain distinguishable.
 4. Saves the API origin, organization ID and project ID to `.bootleg.json`, using the same configuration initialization as `bootleg init`.
 
 Type to filter, Enter to select, Esc/Ctrl-C to cancel. Cancellation, empty selections, and failed requests leave the existing repository configuration unchanged. Login may already have saved a user credential. The picker requires an interactive terminal; `--json` changes only the final result, not the interactive requirement.
+
+If you have access to exactly one organization and none is saved, `bootleg login` saves it automatically. If you're already logged in, `bootleg projects` commands do the same when no `--org-id` is provided. `bootleg login`, `bootleg projects list`, and `bootleg instances list` also save the selected organization's only active project when there is no saved project or explicit override.
 
 For scripts or explicit selection:
 

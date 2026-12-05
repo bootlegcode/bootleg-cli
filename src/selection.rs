@@ -1,16 +1,10 @@
 //! Configuration selection use cases. Prompts are a business port, not API mocks.
 use crate::domain::PolicyError;
-use bootleg_core::{OrgId, ProjectId};
+use bootleg_core::{OrgId, ProjectId, api::Project};
 
 pub struct OrganizationChoice {
     pub id: OrgId,
     pub name: String,
-}
-pub struct ProjectChoice {
-    pub id: ProjectId,
-    pub org_id: OrgId,
-    pub name: String,
-    pub active: bool,
 }
 /// Return an index in the provided choices, or an error on cancellation.
 pub trait ChoicePrompt {
@@ -40,31 +34,43 @@ pub fn organization(
         .map(|o| o.id.clone())
         .ok_or(PolicyError("invalid organization selection"))
 }
+fn active_projects<'a>(org: &OrgId, projects: &'a [Project]) -> impl Iterator<Item = &'a Project> {
+    projects
+        .iter()
+        .filter(move |p| p.org_id == *org && p.active)
+}
+
+pub fn sole_active_project<'a>(org: &OrgId, projects: &'a [Project]) -> Option<&'a Project> {
+    let mut eligible = active_projects(org, projects);
+    let first = eligible.next()?;
+    eligible.next().is_none().then_some(first)
+}
+
 pub fn project(
     org: &OrgId,
-    choices: &[ProjectChoice],
+    projects: &[Project],
     prompt: &mut impl ChoicePrompt,
 ) -> Result<ProjectId, PolicyError> {
-    let eligible: Vec<_> = choices
-        .iter()
-        .filter(|p| p.org_id == *org && p.active)
-        .collect();
-    if eligible.is_empty() {
-        return Err(PolicyError(
+    let eligible: Vec<_> = active_projects(org, projects).collect();
+    match eligible.as_slice() {
+        [] => Err(PolicyError(
             "this organization has no active projects; create one with bootleg projects create",
-        ));
+        )),
+        [only] => Ok(only.project_id.clone()),
+        _ => {
+            let index = prompt.choose(
+                "Project",
+                &eligible
+                    .iter()
+                    .map(|p| format!("{} ({})", p.name.as_str(), p.project_id))
+                    .collect::<Vec<_>>(),
+            )?;
+            eligible
+                .get(index)
+                .map(|p| p.project_id.clone())
+                .ok_or(PolicyError("invalid project selection"))
+        }
     }
-    let index = prompt.choose(
-        "Project",
-        &eligible
-            .iter()
-            .map(|p| format!("{} ({})", p.name, p.id))
-            .collect::<Vec<_>>(),
-    )?;
-    eligible
-        .get(index)
-        .map(|p| p.id.clone())
-        .ok_or(PolicyError("invalid project selection"))
 }
 
 #[cfg(test)]
@@ -117,45 +123,50 @@ mod tests {
         assert!(organization(&choices, &mut prompt).is_err());
     }
     #[test]
-    fn project_always_prompts_filters_inactive_and_keeps_duplicate_names_distinct() {
+    fn sole_active_project_is_automatic_and_multiple_projects_prompt() {
         let id = org();
         let mut prompt = Prompt {
             calls: 0,
             selected: Ok(0),
             labels: vec![],
         };
-        let mut projects = vec![ProjectChoice {
-            id: ProjectId::new(),
+        let make_project = |active| Project {
+            project_id: ProjectId::new(),
             org_id: id.clone(),
-            name: "Same name".into(),
-            active: true,
-        }];
+            name: "Same name".parse().unwrap(),
+            url: None,
+            active,
+            end_to_end_encryption: false,
+        };
+        let mut projects = vec![make_project(true), make_project(false)];
+        assert!(sole_active_project(&id, &projects[1..]).is_none());
+        assert_eq!(
+            sole_active_project(&id, &projects).unwrap().project_id,
+            projects[0].project_id
+        );
         assert_eq!(
             project(&id, &projects, &mut prompt).unwrap(),
-            projects[0].id
+            projects[0].project_id
         );
-        assert_eq!(prompt.calls, 1);
-        projects.push(ProjectChoice {
-            id: ProjectId::new(),
-            org_id: id.clone(),
-            name: "Same name".into(),
-            active: false,
-        });
-        project(&id, &projects, &mut prompt).unwrap();
-        assert_eq!(prompt.labels.len(), 1);
+        assert_eq!(prompt.calls, 0);
+
         projects[1].active = true;
+        assert!(sole_active_project(&id, &projects).is_none());
         prompt.selected = Ok(1);
         assert_eq!(
             project(&id, &projects, &mut prompt).unwrap(),
-            projects[1].id
+            projects[1].project_id
         );
+        assert_eq!(prompt.calls, 1);
         assert_ne!(prompt.labels[0], prompt.labels[1]);
-        projects[1].org_id = OrgId::new();
-        prompt.selected = Ok(0);
-        project(&id, &projects, &mut prompt).unwrap();
-        assert_eq!(prompt.labels.len(), 1);
         prompt.selected = Err("selection cancelled");
         assert!(project(&id, &projects, &mut prompt).is_err());
+
+        projects[1].org_id = OrgId::new();
+        assert_eq!(
+            project(&id, &projects, &mut prompt).unwrap(),
+            projects[0].project_id
+        );
         assert!(project(&id, &[], &mut prompt).is_err());
     }
 }

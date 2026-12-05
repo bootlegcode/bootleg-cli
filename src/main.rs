@@ -11,7 +11,7 @@ use bootleg_cli::{
 };
 use bootleg_cli::{
     fuzzy::Fzf,
-    selection::{self, OrganizationChoice, ProjectChoice},
+    selection::{self, OrganizationChoice},
 };
 use bootleg_core::{DisplayName, OrgId, ProjectId, SecretString, api::*};
 use clap::{Parser, Subcommand};
@@ -194,11 +194,68 @@ fn config_output(config: &RepositoryConfig, cli: &Cli) -> Result<()> {
     )
 }
 
-fn selected_org(value: Option<OrgId>, config: &RepositoryConfig) -> Result<OrgId> {
-    value
-        .or(config.org_id.clone())
+fn auto_select_org(
+    origin: &ApiOrigin,
+    config: &mut RepositoryConfig,
+    path: &Path,
+    list_orgs: impl FnOnce() -> Result<Vec<Organization>>,
+) -> Result<Option<OrgId>> {
+    if config.org_id.is_none()
+        && let [org] = list_orgs()?.as_slice()
+    {
+        config.org_id = Some(org.org_id.clone());
+        config.api_url = Some(origin.as_str().into());
+        config.save(path)?;
+    }
+    Ok(config.org_id.clone())
+}
+
+fn selected_org(
+    explicit: Option<OrgId>,
+    api: &ApiClient,
+    origin: &ApiOrigin,
+    config: &mut RepositoryConfig,
+    path: &Path,
+) -> Result<OrgId> {
+    if let Some(org) = explicit {
+        return Ok(org);
+    }
+    auto_select_org(origin, config, path, || pages(api, "orgs"))?
         .ok_or_else(|| "select an organization with bootleg orgs use or bootleg config".into())
 }
+fn save_default_project(
+    org: &OrgId,
+    projects: &[Project],
+    origin: &ApiOrigin,
+    config: &mut RepositoryConfig,
+    path: &Path,
+) -> Result<()> {
+    if config.project_id.is_none()
+        && let Some(project) = selection::sole_active_project(org, projects)
+    {
+        *config =
+            RepositoryConfig::initialize(origin, Some(org.clone()), project.project_id.clone());
+        config.save(path)?;
+    }
+    Ok(())
+}
+
+fn discover_default_project(
+    api: &ApiClient,
+    origin: &ApiOrigin,
+    config: &mut RepositoryConfig,
+    path: &Path,
+) -> Result<()> {
+    let org = auto_select_org(origin, config, path, || pages(api, "orgs"))?;
+    if config.project_id.is_none()
+        && let Some(org) = org
+    {
+        let projects = pages(api, &format!("orgs/{org}/projects"))?;
+        save_default_project(&org, &projects, origin, config, path)?;
+    }
+    Ok(())
+}
+
 fn selected_project(value: Option<ProjectId>, config: &RepositoryConfig) -> Result<ProjectId> {
     value
         .or_else(|| config.project_id.clone())
@@ -404,13 +461,6 @@ fn run(cli: &Cli) -> Result<()> {
     {
         require_rotation_confirmation(*confirm)?;
     }
-    // Resolve required local selection before credentials or network activity.
-    if let Command::Projects {
-        command: ProjectsCommand::List { org_id } | ProjectsCommand::Use { org_id, .. },
-    } = &cli.command
-    {
-        selected_org(org_id.clone(), &config)?;
-    }
     let token = if matches!(cli.command, Command::Login { .. }) {
         None
     } else {
@@ -420,11 +470,7 @@ fn run(cli: &Cli) -> Result<()> {
     if !has_credential
         && matches!(
             cli.command,
-            Command::Whoami
-                | Command::Orgs { .. }
-                | Command::Projects {
-                    command: ProjectsCommand::List { .. } | ProjectsCommand::Use { .. }
-                }
+            Command::Whoami | Command::Orgs { .. } | Command::Projects { .. }
         )
     {
         return Err("not logged in; run bootleg login".into());
@@ -454,6 +500,16 @@ fn run(cli: &Cli) -> Result<()> {
                 *no_browser,
                 device_name.as_ref(),
             )?;
+            let selection = ApiClient::new(origin.clone(), Some(token.access_token))
+                .map_err(Into::into)
+                .and_then(|api| discover_default_project(&api, &origin, &mut config, &cli.config));
+            if let Err(error) = selection {
+                style::message(
+                    "Warning",
+                    &format!("Logged in, but could not save the default selection: {error}"),
+                    Tone::Warning,
+                );
+            }
             output(
                 &serde_json::json!({"logged_in":true,"expires_in":token.expires_in}),
                 cli.json,
@@ -511,16 +567,7 @@ fn run(cli: &Cli) -> Result<()> {
                 );
             }
             let projects: Vec<Project> = pages(&api, &format!("orgs/{org_id}/projects"))?;
-            let choices: Vec<_> = projects
-                .into_iter()
-                .map(|p| ProjectChoice {
-                    id: p.project_id,
-                    org_id: p.org_id,
-                    name: p.name.as_str().into(),
-                    active: p.active,
-                })
-                .collect();
-            let project_id = selection::project(&org_id, &choices, picker)?;
+            let project_id = selection::project(&org_id, &projects, picker)?;
             config = RepositoryConfig::initialize(&origin, Some(org_id), project_id);
             config.save(&cli.config)?;
             config_output(&config, cli)
@@ -573,8 +620,11 @@ fn run(cli: &Cli) -> Result<()> {
         }
         Command::Projects { command } => match command {
             ProjectsCommand::List { org_id } => {
-                let org = selected_org(org_id.clone(), &config)?;
+                let org = selected_org(org_id.clone(), &api, &origin, &mut config, &cli.config)?;
                 let projects = pages::<Project>(&api, &format!("orgs/{org}/projects"))?;
+                if org_id.is_none() {
+                    save_default_project(&org, &projects, &origin, &mut config, &cli.config)?;
+                }
                 let current = if config.org_id.as_ref() == Some(&org) {
                     config.project_id
                 } else {
@@ -583,7 +633,7 @@ fn run(cli: &Cli) -> Result<()> {
                 discovery_output(&projects, display::projects(&projects, current), cli.json)
             }
             ProjectsCommand::Use { project_id, org_id } => {
-                let org = selected_org(org_id.clone(), &config)?;
+                let org = selected_org(org_id.clone(), &api, &origin, &mut config, &cli.config)?;
                 let projects: Vec<Project> = pages(&api, &format!("orgs/{org}/projects"))?;
                 let selected =
                     bootleg_cli::application::select_project(&projects, &org, project_id.clone())?;
@@ -622,9 +672,10 @@ fn run(cli: &Cli) -> Result<()> {
                         return Err("project URL must be credential-free HTTP(S)".into());
                     }
                 }
+                let org = selected_org(org_id.clone(), &api, &origin, &mut config, &cli.config)?;
                 let mut delivery = FileDelivery::reserve(token_file)?;
                 let response: ProjectTokenResponse = api.post(
-                    &format!("orgs/{}/projects", selected_org(org_id.clone(), &config)?),
+                    &format!("orgs/{org}/projects"),
                     &CreateProjectRequest {
                         name: name.clone(),
                         url: url.clone(),
@@ -661,6 +712,9 @@ fn run(cli: &Cli) -> Result<()> {
         Command::Instances {
             command: InstancesCommand::List { project_id, watch },
         } => {
+            if project_id.is_none() && config.project_id.is_none() && has_credential {
+                discover_default_project(&api, &origin, &mut config, &cli.config)?;
+            }
             let id = selected_project(project_id.clone(), &config)?;
             loop {
                 let mut query = vec![("limit".into(), "200".into())];
@@ -788,6 +842,81 @@ fn run_diff(cli: &Cli, requested: &[bootleg_core::ContainerId]) -> u8 {
         2
     } else {
         report.exit_code()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_project_is_saved_without_overwriting_a_selection() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(".bootleg.json");
+        let origin = ApiOrigin::parse("https://example.test", false).unwrap();
+        let mut config = RepositoryConfig::default();
+        let org = OrgId::new();
+        let make_project = || Project {
+            project_id: ProjectId::new(),
+            org_id: org.clone(),
+            name: "Example".parse().unwrap(),
+            url: None,
+            active: true,
+            end_to_end_encryption: false,
+        };
+        save_default_project(
+            &org,
+            &[make_project(), make_project()],
+            &origin,
+            &mut config,
+            &path,
+        )
+        .unwrap();
+        assert!(!path.exists());
+
+        let only = make_project();
+        let expected = Some(only.project_id.clone());
+        save_default_project(&org, &[only], &origin, &mut config, &path).unwrap();
+        save_default_project(&org, &[make_project()], &origin, &mut config, &path).unwrap();
+        let saved = RepositoryConfig::load(&path).unwrap();
+        assert_eq!(saved.org_id, Some(org));
+        assert_eq!(saved.project_id, expected);
+    }
+
+    #[test]
+    fn auto_select_saves_only_a_sole_org_when_unconfigured() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(".bootleg.json");
+        let origin = ApiOrigin::parse("https://example.test", false).unwrap();
+        let project_id = ProjectId::new();
+        let mut config = RepositoryConfig::initialize(&origin, None, project_id.clone());
+        let org = || Organization {
+            org_id: OrgId::new(),
+            name: "Example".parse().unwrap(),
+            role: OrgRole::Member,
+        };
+        for orgs in [vec![], vec![org(), org()]] {
+            assert_eq!(
+                auto_select_org(&origin, &mut config, &path, || Ok(orgs)).unwrap(),
+                None
+            );
+            assert!(!path.exists());
+        }
+
+        let only = org();
+        let expected = Some(only.org_id.clone());
+        assert_eq!(
+            auto_select_org(&origin, &mut config, &path, || Ok(vec![only])).unwrap(),
+            expected
+        );
+        let saved = RepositoryConfig::load(&path).unwrap();
+        assert_eq!(saved.org_id, expected);
+        assert_eq!(saved.project_id, Some(project_id));
+        assert_eq!(saved.api_url.as_deref(), Some(origin.as_str()));
+        assert_eq!(
+            auto_select_org(&origin, &mut config, &path, || panic!("already selected")).unwrap(),
+            expected
+        );
     }
 }
 
