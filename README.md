@@ -1,6 +1,6 @@
 # Bootleg CLI
 
-Configure a local project and discover its running smuggler agents. Presence means control-plane connectivity, not application readiness. [`bootleg sync`](docs/file-sync.md) submits a small, explicit UTF-8 change set to one opted-in development container. [`bootleg diff`](docs/diff-preview.md) provides a bounded, read-only metadata preview against explicitly selected agents' reported build commits—not verified container filesystem contents.
+Configure a local project and discover its running smuggler agents. Presence means control-plane connectivity, not application readiness. [`bootleg sync`](docs/file-sync.md) applies your Git working tree changes to the configured project's opted-in development containers, relative to each reported build commit. [`bootleg diff`](docs/diff-preview.md) provides a bounded, read-only metadata preview against explicitly selected agents' reported build commits—not verified container filesystem contents.
 
 ## Install with Homebrew
 

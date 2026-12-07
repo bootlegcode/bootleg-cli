@@ -71,21 +71,28 @@ fn attributes(bytes: &[u8], path: &str) -> Result<bool, Code> {
 pub struct Capture {
     directory: PathBuf,
     git: HistoryGit,
+    sync_config: Option<PathBuf>,
     #[cfg(test)]
     before_verify: Option<Box<dyn FnOnce()>>,
 }
 pub struct Snapshot {
     head: BuildCommit,
     changes: BTreeMap<String, Vec<Change>>,
+    pub(crate) uploads: BTreeMap<String, Vec<bootleg_core::sync::Change>>,
 }
 impl Capture {
     pub fn new(directory: PathBuf, git: PathBuf) -> Result<Self, Code> {
         Ok(Self {
             directory,
             git: HistoryGit::new(git).map_err(git_error)?,
+            sync_config: None,
             #[cfg(test)]
             before_verify: None,
         })
+    }
+    pub(crate) fn for_sync(mut self, config: PathBuf) -> Self {
+        self.sync_config = Some(config);
+        self
     }
     fn run(&self, root: &Path, op: Op<'_>, deadline: Instant) -> Result<Vec<u8>, Code> {
         self.git
@@ -226,7 +233,15 @@ impl SourceCapture for Capture {
         let mut budget = InputBudget::default();
         let mut files = BTreeMap::<String, Option<SourceFile>>::new();
         let mut stamps = BTreeMap::new();
-        for path in paths.iter() {
+        let paths = || {
+            paths.iter().filter(|path| {
+                !self
+                    .sync_config
+                    .as_ref()
+                    .is_some_and(|config| *path == ".bootleg.json" || root.join(path) == *config)
+            })
+        };
+        for path in paths() {
             preview_fs::deadline(deadline)?;
             // Conservative pre-read gate: no stat-cache equality shortcut.
             preview::allow_source_read(path.as_bytes(), false)?;
@@ -245,9 +260,12 @@ impl SourceCapture for Capture {
         let mut blobs = BTreeMap::<String, Vec<u8>>::new();
         let mut attrs = BTreeMap::<String, Vec<u8>>::new();
         let mut changes = BTreeMap::new();
+        let mut uploads = BTreeMap::new();
         for (baseline, tree) in &trees {
             let mut result = Vec::new();
-            for path in paths.iter() {
+            let mut upload = Vec::new();
+            let mut upload_bytes = 0;
+            for path in paths() {
                 preview_fs::deadline(deadline)?;
                 let entry = tree.get(path);
                 if let Some(entry) = entry {
@@ -302,10 +320,41 @@ impl SourceCapture for Capture {
                     if result.len() == preview::MAX_CHANGES {
                         return Err(Code::LimitExceeded);
                     }
+                    if self.sync_config.is_some() {
+                        use bootleg_core::sync::{Change as Wire, MAX_UPLOAD_BYTES};
+                        use sha2::{Digest, Sha256};
+                        // The apply backend does not preserve executable modes.
+                        if old.is_some_and(|s| s.mode != Mode::Regular)
+                            || new.is_some_and(|s| s.mode != Mode::Regular)
+                        {
+                            return Err(Code::UnsupportedEntry);
+                        }
+                        upload_bytes += path.len() + new.map_or(0, |s| s.bytes.len());
+                        if upload.len() == 64 || upload_bytes > MAX_UPLOAD_BYTES {
+                            return Err(Code::LimitExceeded);
+                        }
+                        let expected = old.map(|s| format!("{:x}", Sha256::digest(s.bytes)));
+                        upload.push(match new {
+                            Some(s) => Wire::Put {
+                                path: path.to_owned(),
+                                expected_sha256: expected,
+                                text: std::str::from_utf8(s.bytes)
+                                    .map_err(|_| Code::UnsupportedEntry)?
+                                    .to_owned(),
+                            },
+                            None => Wire::Delete {
+                                path: path.to_owned(),
+                                expected_sha256: expected.ok_or(Code::UnsupportedEntry)?,
+                            },
+                        });
+                    }
                     result.push(change);
                 }
             }
             changes.insert(baseline.clone(), result);
+            if self.sync_config.is_some() {
+                uploads.insert(baseline.clone(), upload);
+            }
         }
         // All comparisons share the captured bytes; verify source and Git
         // evidence before returning any successful target.
@@ -349,7 +398,11 @@ impl SourceCapture for Capture {
             }
         }
         preview_fs::deadline(deadline)?;
-        Ok(Snapshot { head, changes })
+        Ok(Snapshot {
+            head,
+            changes,
+            uploads,
+        })
     }
 }
 

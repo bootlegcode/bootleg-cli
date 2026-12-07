@@ -87,8 +87,13 @@ enum Command {
         #[command(subcommand)]
         command: InstancesCommand,
     },
-    /// Submit one UTF-8 change manifest to one development container (experimental).
+    /// Sync this Git working tree to the configured project's connected sync targets.
     Sync {
+        #[arg(long)]
+        project_id: Option<ProjectId>,
+    },
+    /// Submit one explicit UTF-8 change manifest (low-level diagnostic command).
+    SyncUpload {
         #[arg(long)]
         project_id: Option<ProjectId>,
         #[arg(long)]
@@ -784,9 +789,45 @@ fn run(cli: &Cli) -> Result<()> {
         _ => unreachable!("offline commands handled above"),
     }
 }
-fn run_sync(cli: &Cli) -> Result<u8> {
+fn run_repository_sync(cli: &Cli, project_id: Option<ProjectId>) -> Result<u8> {
+    #[cfg(not(unix))]
+    {
+        let _ = (cli, project_id);
+        Err("repository sync requires a Unix Git working tree".into())
+    }
+    #[cfg(unix)]
+    {
+        let (api, project) = sync_context(cli, project_id)?;
+        let targets = bootleg_cli::repository_sync::sync(&api, &project, &cli.config)?;
+        let failed = targets.iter().any(|target| !target.applied());
+        output(&serde_json::json!({"targets": targets}), cli.json)?;
+        if failed && !cli.json {
+            style::message(
+                "Sync incomplete",
+                "Inspect unsuccessful targets (especially unknown outcomes) before retrying. Other targets may have applied changes.",
+                Tone::Warning,
+            );
+        }
+        Ok(u8::from(failed))
+    }
+}
+
+fn sync_context(cli: &Cli, project_id: Option<ProjectId>) -> Result<(ApiClient, ProjectId)> {
+    let mut config = RepositoryConfig::load(&cli.config)?;
+    let origin = resolve_origin(cli.api_url.as_deref(), &config, cli.allow_http)?;
+    if let Some(saved) = &config.api_url
+        && ApiOrigin::parse(saved, true)?.as_str() != origin.as_str()
+    {
+        config.project_id = None;
+    }
+    let project = selected_project(project_id, &config)?;
+    let token = credential(&origin)?.ok_or("not logged in; run bootleg login")?;
+    Ok((ApiClient::new(origin, Some(token))?, project))
+}
+
+fn run_sync_upload(cli: &Cli) -> Result<u8> {
     use bootleg_core::sync::{Change, MAX_UPLOAD_BYTES, ReceiptStatus, Upload, valid_changes};
-    let Command::Sync {
+    let Command::SyncUpload {
         project_id,
         container_id,
         session_id,
@@ -813,16 +854,7 @@ fn run_sync(cli: &Cli) -> Result<u8> {
     if !valid_changes(&changes) {
         return Err("invalid sync changes (check paths, SHA-256 digests and change count)".into());
     }
-    let mut config = RepositoryConfig::load(&cli.config)?;
-    let origin = resolve_origin(cli.api_url.as_deref(), &config, cli.allow_http)?;
-    if let Some(saved) = &config.api_url
-        && ApiOrigin::parse(saved, true)?.as_str() != origin.as_str()
-    {
-        config.project_id = None;
-    }
-    let project = selected_project(project_id.clone(), &config)?;
-    let token = credential(&origin)?.ok_or("not logged in; run bootleg login")?;
-    let api = ApiClient::new(origin, Some(token))?;
+    let (api, project) = sync_context(cli, project_id.clone())?;
     let path = format!("projects/{project}/instances");
     let mut query = vec![("limit".into(), "200".into())];
     let mut seen = std::collections::HashSet::new();
@@ -961,14 +993,14 @@ fn main() {
     if let Command::Diff { container_id } = &cli.command {
         std::process::exit(run_diff(&cli, container_id).into());
     }
-    let result = if matches!(cli.command, Command::Sync { .. }) {
-        match run_sync(&cli) {
-            Ok(code) => std::process::exit(code.into()),
-            Err(e) => Err(e),
-        }
-    } else {
-        run(&cli)
+    let result = match &cli.command {
+        Command::Sync { project_id } => run_repository_sync(&cli, project_id.clone()),
+        Command::SyncUpload { .. } => run_sync_upload(&cli),
+        _ => run(&cli).map(|()| 0),
     };
+    if let Ok(code) = result {
+        std::process::exit(code.into());
+    }
     if let Err(e) = result {
         if cli.json {
             let value = e.downcast_ref::<Failure>().map(Failure::json).unwrap_or_else(|| serde_json::json!({"error":{"code":"cli_error","message":terminal_text(&e.to_string()),"level":"error"}}));

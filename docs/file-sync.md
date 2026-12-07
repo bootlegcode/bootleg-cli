@@ -1,13 +1,18 @@
-# Experimental development file sync
+# Repository sync
 
-Use a single web replica and a development project with end-to-end encryption disabled. The relay sees the file contents in transit; use HTTPS and do not include secrets. Smuggler must opt in, and its working directory (or `BOOTLEG_SYNC_ROOT` override) must be a supported writable root. Presence alone does not advertise that capability.
+Run `bootleg login` and `bootleg config` in the repository, then run `bootleg sync` after editing. `--project-id` overrides the configured project. `--json` reports each container and its outcome.
 
-```sh
-bootleg --json instances list
-bootleg --json sync --container-id container_<id> --changes changes.json
-```
+The CLI discovers connected, repository-sync-capable Smugglers in the project. It compares each clean reported build commit with one capture of your current working tree: committed changes, staged and unstaged edits as they appear on disk, and unignored new files. If any target has no usable clean build commit, or its commit isn't an ancestor of HEAD, nothing is uploaded; fetch missing history or redeploy a clean build. No files or hashes need to be supplied manually.
 
-The selected repository project is used unless `--project-id` is given. The CLI discovers the current session for the named container and sends one request to that session. Use `--session-id smuggler_session_<id>` to require an exact match to a session you already selected. `--changes -` reads the same JSON array from stdin.
+Smuggler checks the build-file hashes and tracks the applied overlay in memory for its process lifetime. Subsequent syncs update that overlay; reverting local changes restores the original remote files and removes previously added files. Start a fresh container if its workspace is externally modified or its previous apply partially failed. Use a dedicated development project: this command replaces the target's previous overlay with yours; there is no user lock or multi-container rollback.
+
+Use a compatible CLI, web relay and Linux Smuggler with `BOOTLEG_SYNC_ENABLED=true`, `BOOTLEG_BUILD_COMMIT` set to the full image build commit, and `BOOTLEG_BUILD_DIRTY=false` for a genuinely clean build. The agent and app must use the same seeded, writable, dedicated tmpfs. Use a single web replica and an active development project with end-to-end encryption disabled. Use HTTPS and review unignored files for secrets: the relay sees the contents. The CLI excludes its repository config and refuses known sensitive paths and unsupported source entries.
+
+Changes are limited to regular UTF-8 files, with at most 64 changes and a 12 KiB encoded upload per target. Parent directories must already exist. This transport does not support binary replacement, executable files, whole-tree atomic swaps, or automatic build/reload/restart. Use an app that reads files on demand or reloads itself. The CLI preflights all targets locally, then submits one session-fenced request per target; results can differ across targets. It does not retry.
+
+## Raw diagnostic upload
+
+`bootleg sync-upload --container-id container_<id> --changes changes.json` is the old one-target transport diagnostic. `--session-id` requires a particular session and `--changes -` reads stdin. Do not mix raw and repository sync on the same workspace.
 
 ```json
 [
@@ -18,7 +23,7 @@ The selected repository project is used unless `--project-id` is given. The CLI 
 
 A `put` with a null or omitted digest creates a file only if absent. Replacement and deletion require a lowercase SHA-256 of the **current remote bytes**. The example digest is a placeholder. Parent directories must already exist. `bootleg diff` remains read-only and cannot tell you whether these preconditions hold. No patches, file modes, directory operations, or restart are sent. One manifest has 1–64 changes; the manifest and encoded HTTP payload (including the session envelope) are each capped at 12 KiB. It is never split or retried automatically.
 
-Exit 0 means the agent reported `applied`; it does not mean the app is ready. `rejected`, `not_dispatched`, and `unknown` receipts exit 1, as do request errors. If the outcome is `unknown` or the HTTP response is lost, remote changes may have taken effect. Inspect the target and reconcile before submitting again.
+For either command, exit 0 means all selected agents reported `applied`; it does not mean the app is ready. `rejected`, `not_dispatched`, and `unknown` receipts exit 1, as do request errors. If the outcome is `unknown` or the HTTP response is lost, remote changes may have taken effect. Inspect the target and reconcile before submitting again.
 
 ## Executable smoke test
 

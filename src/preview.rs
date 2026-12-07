@@ -35,7 +35,7 @@ pub enum Code {
     UnsupportedRepository,
 }
 impl Code {
-    fn message(self) -> &'static str {
+    pub(crate) fn message(self) -> &'static str {
         match self {
             Self::BaselineDirty => "Reported build baseline is dirty.",
             Self::BaselineUnknown => "Reported build baseline is unknown.",

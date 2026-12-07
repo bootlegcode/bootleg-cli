@@ -14,5 +14,7 @@ pub mod preview_evidence;
 #[cfg(unix)]
 pub mod preview_fs;
 pub mod preview_git;
+#[cfg(unix)]
+pub mod repository_sync;
 pub mod selection;
 pub mod storage;

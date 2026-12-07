@@ -9,6 +9,7 @@ name = "bootleg"
 path = "src/main.rs"
 
 [dependencies]
+sha2 = "0.10"
 bootleg-core = { path = "../bootleg-core" }
 clap = { version = "4", features = ["derive", "env"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls-native-roots"] }

@@ -188,6 +188,7 @@ fn unsupported_changes_and_sensitive_paths_fail_closed() {
             }
             "sensitive" => {
                 std::fs::write(d.path().join(".env"), "super-secret").unwrap();
+                git(d.path(), &["add", "-f", ".env"]);
                 Code::SensitivePath
             }
             "attributes" => {

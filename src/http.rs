@@ -111,7 +111,7 @@ impl ApiClient {
         &self,
         project: &bootleg_core::ProjectId,
         container: &bootleg_core::ContainerId,
-        upload: &bootleg_core::sync::Upload<'_>,
+        upload: &impl Serialize,
     ) -> Result<bootleg_core::sync::Receipt, Failure> {
         self.request(
             Method::POST,
