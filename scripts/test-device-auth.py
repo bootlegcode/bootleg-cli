@@ -312,7 +312,7 @@ def main():
             outsider("logout")
             results["cross_org_isolation"] = "passed: two actual CLI/browser logins, disjoint orgs, bidirectional discovery and rotation denial"
 
-            def configure(approve=False, cancel=False, multiple=False):
+            def configure(*, expect_project_prompt=True, approve=False, cancel=False, multiple=False):
                 master, slave = pty.openpty()
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 120, 0, 0))
                 proc = spawn(base + ["config"], cwd=home, env=env, stdin=slave, stderr=slave,
@@ -356,19 +356,19 @@ def main():
                     # Wait rather than asserting on a racing nonblocking poll.
                     stdout, _ = finish_process(proc, deadline)
                     assert (proc.returncode == 0) != cancel, text
-                    assert selected_project, text
+                    assert selected_project == expect_project_prompt, (
+                        f"expected Project> prompt: {expect_project_prompt}\n{text}"
+                    )
                     assert not approve or (approved and "Could not open a browser automatically" in text)
                     assert token not in stdout.decode() + text
                     return json.loads(stdout)
                 finally:
                     os.close(master)
 
-            config = configure()
+            config = configure(expect_project_prompt=False)
             assert config == {"api_url": origin + "/", "org_id": org, "project_id": projects[0]["project_id"]}
-            saved = (home / ".bootleg.json").read_bytes()
-            configure(cancel=True)
-            assert (home / ".bootleg.json").read_bytes() == saved
-            results["interactive_config"] = "passed: actual CLI and fzf PTY"
+            assert json.loads((home / ".bootleg.json").read_bytes()) == config
+            results["interactive_config"] = "passed: actual CLI auto-selects the sole active project without a picker"
             presence_browser = spawn(["node", str(ROOT / "scripts/presence-browser.cjs")],
                                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                                 stderr=log, text=True)
@@ -593,11 +593,15 @@ def main():
             browser_check("close")
             cli("projects", "create", "Second project", "--org-id", org,
                 "--token-file", str(home / "second-token"))
+            # With two active projects the real fzf picker can be cancelled.
+            saved = (home / ".bootleg.json").read_bytes()
+            configure(cancel=True)
+            assert (home / ".bootleg.json").read_bytes() == saved
             # Multiple organizations trigger the other real fzf picker.
             html = page("/app")
             page("/organizations", dict(csrf=csrf(html), name="Another team", url=""))
             configure(multiple=True)
-            results["multi_org_project_config"] = "passed: actual CLI and fzf PTY"
+            results["multi_org_project_config"] = "passed: actual CLI and fzf PTY, including project picker cancellation"
             # Expire credential in disposable DB: config must recover via fresh browser login.
             run("docker", "exec", pg, "psql", "-U", "postgres", "-d", "cli_test", "-c",
                 "UPDATE cli_credential SET expires_at=now()")
