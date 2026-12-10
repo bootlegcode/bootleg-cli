@@ -198,7 +198,17 @@ impl ApiClient {
             .and_then(|v| v.to_str().ok())
             != Some("1")
         {
-            return Err(Failure::Local(
+            if !mutation
+                && status == reqwest::StatusCode::NOT_FOUND
+                && path.ends_with("/sync-targets")
+            {
+                return Err(Failure::Local(
+                    "repository sync target discovery is unavailable (HTTP 404); check that the selected API runs a Bootleg web version with repository sync. No files were uploaded.",
+                ));
+            }
+            return Err(response_failure(
+                mutation,
+                "missing or incompatible API protocol header",
                 "missing or incompatible API protocol header; mutation may have completed",
             ));
         }
@@ -212,7 +222,9 @@ impl ApiClient {
                 ))
             })?;
         if bytes.len() > 4 * 1024 * 1024 {
-            return Err(Failure::Local(
+            return Err(response_failure(
+                mutation,
+                "API response exceeds client limit",
                 "API response exceeds client limit; mutation may have completed",
             ));
         }
@@ -224,16 +236,26 @@ impl ApiClient {
         if !status.is_success() {
             return Err(serde_json::from_slice::<ErrorResponse>(&bytes)
                 .map(|r| Failure::Server(r.error))
-                .unwrap_or(Failure::Local(
+                .unwrap_or(response_failure(
+                    mutation,
+                    "invalid API error response",
                     "invalid API error response; mutation may have completed",
                 )));
         }
         if status.as_u16() == 204 {
             bytes = b"null".to_vec();
         }
-        serde_json::from_slice(&bytes)
-            .map_err(|_| Failure::Local("invalid API response; mutation may have completed"))
+        serde_json::from_slice(&bytes).map_err(|_| {
+            response_failure(
+                mutation,
+                "invalid API response",
+                "invalid API response; mutation may have completed",
+            )
+        })
     }
+}
+fn response_failure(mutation: bool, read: &'static str, write: &'static str) -> Failure {
+    Failure::Local(if mutation { write } else { read })
 }
 fn transport_recovery(path: &str, mutation: bool) -> &'static str {
     match path {
@@ -270,6 +292,38 @@ mod tests {
         assert!(transport_recovery("auth/device/token", true).contains("Revoke this device"));
         assert!(transport_recovery("projects", true).contains("Check server state"));
         assert!(!transport_recovery("projects", false).contains("may have completed"));
+    }
+
+    #[test]
+    fn old_relay_discovery_reports_no_upload() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            BufReader::new(&socket).read_line(&mut request).unwrap();
+            assert!(request.starts_with("GET /api/v1/projects/example/sync-targets "));
+            socket
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+        });
+        let client = ApiClient::new(
+            ApiOrigin::parse(&origin, true).unwrap(),
+            Some(SecretString::new("device_fixture".into())),
+        )
+        .unwrap();
+        let error = client
+            .get::<serde_json::Value>("projects/example/sync-targets", &[])
+            .unwrap_err();
+        server.join().unwrap();
+        assert!(error.to_string().contains("No files were uploaded"));
+        assert!(!error.to_string().contains("mutation may have completed"));
     }
 
     #[test]
